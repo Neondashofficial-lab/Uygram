@@ -1,0 +1,6 @@
+{
+  "name": "Uygram",
+  "description": "Мессенджер-песочница Uygram с ИИ-чатами на базе Gemini, подарками, звёздами, реакциями, стикерами и папками чатов.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
