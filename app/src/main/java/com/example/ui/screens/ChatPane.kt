@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,10 +45,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,11 +60,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.UygramConstants
 import com.example.data.UygramMessage
 import com.example.ui.UygramUiState
@@ -90,12 +104,21 @@ fun ChatPane(
     onToggleStickersBar: () -> Unit,
     onSendSticker: (String) -> Unit,
     onSendMessage: (String) -> Unit,
+    onSendMedia: (String, Uri) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val chat = uiState.activeChat
     val messages = uiState.activeMessages
     val listState = rememberLazyListState()
     var inputText by remember(uiState.activeChatId) { mutableStateOf("") }
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        uri?.let {
+            onSendMedia(inputText, it)
+            inputText = ""
+        }
+    }
 
     val statusText = chat?.let {
         uiState.chatStatusById[it.id] ?: if (it.type == "saved") "личное хранилище" else "в сети"
@@ -359,6 +382,23 @@ fun ChatPane(
                 Text(text = "😊", fontSize = 18.sp)
             }
 
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TgHover)
+                    .clickable {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    }
+                    .testTag("chat_media_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "📎", fontSize = 18.sp)
+            }
+
             UygramInputField(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -479,6 +519,13 @@ private fun MessageBubbleRow(
                 )
             }
 
+            if (message.mediaPath != null && message.mediaMimeType != null) {
+                MediaAttachmentPreview(
+                    path = message.mediaPath,
+                    mimeType = message.mediaMimeType,
+                )
+            }
+
             if (message.text.isNotBlank()) {
                 Text(
                     text = message.text + if (message.isStreaming) " ▌" else "",
@@ -535,8 +582,63 @@ private fun MessageBubbleRow(
                             )
                         }
                     }
+
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MediaAttachmentPreview(path: String, mimeType: String) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, path, mimeType) {
+        value = withContext(Dispatchers.IO) { decodeMediaPreview(path, mimeType) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 96.dp, max = 220.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(TgPanel),
+        contentAlignment = Alignment.Center,
+    ) {
+        bitmap?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = if (mimeType.startsWith("video/")) "Видео" else "Фото",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } ?: Text(
+            text = if (mimeType.startsWith("video/")) "🎥 Видео" else "📷 Фото",
+            color = TgMuted,
+            fontSize = 14.sp,
+        )
+
+        if (mimeType.startsWith("video/")) {
+            Text(
+                text = "▶",
+                color = Color.White,
+                fontSize = 24.sp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+private fun decodeMediaPreview(path: String, mimeType: String): Bitmap? {
+    if (!mimeType.startsWith("video/")) return BitmapFactory.decodeFile(path)
+
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(path)
+        retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+    } finally {
+        retriever.release()
     }
 }

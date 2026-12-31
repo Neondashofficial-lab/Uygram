@@ -112,6 +112,7 @@ fun UygramApp(viewModel: UygramViewModel = viewModel()) {
                             onToggleStickersBar = viewModel::toggleStickersBar,
                             onSendSticker = viewModel::sendSticker,
                             onSendMessage = viewModel::sendMessage,
+                            onSendMedia = viewModel::sendMedia,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
@@ -132,6 +133,7 @@ fun UygramApp(viewModel: UygramViewModel = viewModel()) {
                             onToggleStickersBar = viewModel::toggleStickersBar,
                             onSendSticker = viewModel::sendSticker,
                             onSendMessage = viewModel::sendMessage,
+                            onSendMedia = viewModel::sendMedia,
                         )
                     } else {
                         SidebarContent(

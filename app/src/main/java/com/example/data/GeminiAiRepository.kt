@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeout
 private const val TAG = "GeminiAiRepo"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MEDIA_TIMEOUT_MS = 90_000L
 
 const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
@@ -43,6 +44,37 @@ data class AiStreamResult(
     val text: String,
     val modelName: String,
 )
+
+internal fun buildLatestUserPrompt(
+    latestUserMessage: String,
+    giftReceived: GiftItem?,
+    hasAttachment: Boolean = false,
+): String =
+    buildString {
+        append(
+            latestUserMessage.ifBlank {
+                when {
+                    hasAttachment -> "Посмотри на вложение и отреагируй естественно."
+                    giftReceived != null -> "Пользователь отправил тебе подарок."
+                    else -> "Пользователь написал тебе."
+                }
+            }
+        )
+        giftReceived?.let {
+            append("\n\nПользователь только что отправил тебе подарок: ")
+            append("${it.emoji} ${it.name}. Отреагируй на этот подарок лично и естественно.")
+            if (it.comment.isNotBlank()) append(" Комментарий к подарку: ${it.comment}")
+        }
+    }
+
+internal fun buildLatestUserContent(
+    latestUserMessage: String,
+    giftReceived: GiftItem?,
+    mediaAttachment: AiMediaAttachment?,
+): Content = content("user") {
+    text(buildLatestUserPrompt(latestUserMessage, giftReceived, mediaAttachment != null))
+    mediaAttachment?.let { inlineData(it.bytes, it.mimeType) }
+}
 
 class GeminiAiRepository {
 
@@ -82,6 +114,8 @@ class GeminiAiRepository {
         recentHistory: List<UygramMessage>,
         latestUserMessage: String,
         giftSent: GiftItem?,
+        giftReceived: GiftItem? = null,
+        mediaAttachment: AiMediaAttachment? = null,
         onChunk: (partialText: String, modelName: String) -> Unit,
     ): AiStreamResult {
         val personaPrompt = chat.prompt.ifBlank { "Общайся живо и кратко на русском." }
@@ -98,25 +132,38 @@ class GeminiAiRepository {
             .map { msg ->
                 val role = if (msg.isOut) "user" else "model"
                 val bodyText = if (msg.gift != null) {
-                    "[Подарок: ${msg.gift.name}] ${msg.text}"
+                    val giftContext = if (msg.isOut) {
+                        "[Пользователь отправил тебе подарок: ${msg.gift.emoji} ${msg.gift.name}]"
+                    } else {
+                        "[Ты отправил пользователю подарок: ${msg.gift.emoji} ${msg.gift.name}]"
+                    }
+                    "$giftContext ${msg.text}"
                 } else {
                     msg.text
                 }.ifBlank { "..." }
-                content(role) { text(bodyText) }
+                val mediaContext = when {
+                    msg.mediaMimeType?.startsWith("video/") == true -> "[Пользователь отправил видео]"
+                    msg.mediaMimeType?.startsWith("image/") == true -> "[Пользователь отправил фото]"
+                    else -> ""
+                }
+                content(role) { text(listOf(mediaContext, bodyText).filter { it.isNotBlank() }.joinToString(" ")) }
             }
 
         val primary = buildModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, systemPrompt)
         val fallback = buildModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, systemPrompt)
+        val latestContent = buildLatestUserContent(latestUserMessage, giftReceived, mediaAttachment)
+        val primaryTimeout = if (mediaAttachment == null) PRIMARY_TIMEOUT_MS else MEDIA_TIMEOUT_MS
+        val fallbackTimeout = if (mediaAttachment == null) FALLBACK_TIMEOUT_MS else MEDIA_TIMEOUT_MS
 
         return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                executeStream(primary, PRIMARY_MODEL_NAME, historyContents, latestUserMessage, onChunk)
+            withTimeout(primaryTimeout) {
+                executeStream(primary, PRIMARY_MODEL_NAME, historyContents, latestContent, onChunk)
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                executeStream(fallback, FALLBACK_MODEL_NAME, historyContents, latestUserMessage, onChunk)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeout}ms; falling back", e)
+            withTimeout(fallbackTimeout) {
+                executeStream(fallback, FALLBACK_MODEL_NAME, historyContents, latestContent, onChunk)
             }
         } catch (e: CancellationException) {
             throw e
@@ -125,8 +172,8 @@ class GeminiAiRepository {
                 throw e
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                executeStream(fallback, FALLBACK_MODEL_NAME, historyContents, latestUserMessage, onChunk)
+            withTimeout(fallbackTimeout) {
+                executeStream(fallback, FALLBACK_MODEL_NAME, historyContents, latestContent, onChunk)
             }
         }
     }
@@ -135,12 +182,12 @@ class GeminiAiRepository {
         model: GenerativeModel,
         modelName: String,
         history: List<Content>,
-        latestUserMessage: String,
+        latestUserContent: Content,
         onChunk: (partialText: String, modelName: String) -> Unit,
     ): AiStreamResult {
         val chatSession = model.startChat(history = history)
         val buffer = StringBuilder()
-        chatSession.sendMessageStream(latestUserMessage).collect { chunk ->
+        chatSession.sendMessageStream(latestUserContent).collect { chunk ->
             val delta = chunk.text
             if (!delta.isNullOrEmpty()) {
                 buffer.append(delta)

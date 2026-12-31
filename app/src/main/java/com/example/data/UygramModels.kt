@@ -50,6 +50,13 @@ data class UygramMessage(
     val reactions: Map<String, Int> = emptyMap(),
     val isError: Boolean = false,
     val isStreaming: Boolean = false,
+    val mediaPath: String? = null,
+    val mediaMimeType: String? = null,
+)
+
+data class AiMediaAttachment(
+    val mimeType: String,
+    val bytes: ByteArray,
 )
 
 @JsonClass(generateAdapter = true)
