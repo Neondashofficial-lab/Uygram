@@ -19,30 +19,58 @@ class UygramStorage(context: Context) {
 
     private val adapter = moshi.adapter(UygramPersistedState::class.java)
 
-    fun load(): UygramPersistedState? {
+    fun load(userId: String): UygramPersistedState? {
         return try {
-            val raw = prefs.getString(UygramConstants.STORAGE_KEY_STATE, null) ?: return null
+            val key = stateKey(userId)
+            var raw = prefs.getString(key, null)
+            var migratedLegacyState = false
+            if (raw == null && !prefs.getBoolean(LEGACY_STATE_MIGRATED, false)) {
+                raw = prefs.getString(UygramConstants.STORAGE_KEY_STATE, null)
+                if (raw != null) {
+                    migratedLegacyState = true
+                    prefs.edit().putBoolean(LEGACY_STATE_MIGRATED, true).apply()
+                }
+            }
+            raw ?: return null
             val parsed = adapter.fromJson(raw)
-            if (parsed?.currentUser == null) null else parsed
+            if (parsed?.currentUser == null) {
+                null
+            } else if (migratedLegacyState) {
+                parsed.copy(
+                    currentUser = parsed.currentUser.copy(
+                        premium = false,
+                        stars = 0,
+                        gifts = emptyList(),
+                    )
+                )
+            } else {
+                parsed
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load persisted state", e)
             null
         }
     }
 
-    fun save(state: UygramPersistedState) {
+    fun save(userId: String, state: UygramPersistedState) {
         try {
             val cleanMessages = state.messages.mapValues { (_, list) ->
                 list.filterNot { it.isStreaming }
             }
             val json = adapter.toJson(state.copy(messages = cleanMessages))
-            prefs.edit().putString(UygramConstants.STORAGE_KEY_STATE, json).apply()
+            prefs.edit().putString(stateKey(userId), json).apply()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save state", e)
         }
     }
 
-    fun clear() {
-        prefs.edit().remove(UygramConstants.STORAGE_KEY_STATE).apply()
+    fun clear(userId: String) {
+        prefs.edit().remove(stateKey(userId)).apply()
+    }
+
+    private fun stateKey(userId: String): String = "${UygramConstants.STORAGE_KEY_STATE}_$userId"
+
+    private companion object {
+        const val LEGACY_STATE_MIGRATED = "legacy_state_migrated"
     }
 }

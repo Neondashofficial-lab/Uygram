@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatFolder
 import com.example.data.CreateEntityType
+import com.example.data.EmailVerificationRequiredException
+import com.example.data.FirebaseAccountProfile
+import com.example.data.FirebaseAccountRepository
+import com.example.data.firebaseAuthErrorMessage
 import com.example.data.GeminiAiRepository
 import com.example.data.GiftItem
 import com.example.data.SidebarTab
@@ -35,6 +39,11 @@ private const val TAG = "UygramViewModel"
 
 data class UygramUiState(
     val currentUser: UygramUser? = null,
+    val authUid: String? = null,
+    val authLoading: Boolean = true,
+    val authBusy: Boolean = false,
+    val authMessage: String? = null,
+    val authNeedsProfileSetup: Boolean = false,
     val activeChatId: String = "ai_nova",
     val activeTab: SidebarTab = SidebarTab.CHATS,
     val activeFolder: ChatFolder = ChatFolder.ALL,
@@ -82,27 +91,25 @@ private fun nowTimeString(): String =
 
 class UygramViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = UygramStorage(application)
+    private val accountRepository = FirebaseAccountRepository()
     private val aiRepository = GeminiAiRepository()
 
     private val _uiState = MutableStateFlow(UygramUiState())
     val uiState: StateFlow<UygramUiState> = _uiState.asStateFlow()
 
     init {
-        val loaded = storage.load()
-        if (loaded?.currentUser != null) {
-            val (seededChats, seededMessages) = ensureSeedData(loaded.chats, loaded.messages)
-            val resolvedActive = if (seededChats.containsKey(loaded.activeChatId)) {
-                loaded.activeChatId
-            } else {
-                "ai_nova"
+        viewModelScope.launch {
+            try {
+                accountRepository.currentProfile()?.let { openAccount(it) }
+            } catch (e: com.example.data.ProfileSetupRequiredException) {
+                _uiState.update {
+                    it.copy(authNeedsProfileSetup = true, authMessage = e.message)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to restore Firebase account", e)
+                _uiState.update { it.copy(authMessage = authErrorMessage(e)) }
             }
-            _uiState.value = UygramUiState(
-                currentUser = loaded.currentUser,
-                activeChatId = resolvedActive,
-                chats = seededChats,
-                messages = seededMessages,
-                settings = loaded.settings,
-            )
+            _uiState.update { it.copy(authLoading = false) }
         }
     }
 
@@ -134,8 +141,10 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun persistCurrentState() {
         val s = _uiState.value
+        val authUid = s.authUid ?: return
         if (s.currentUser == null) return
         storage.save(
+            authUid,
             UygramPersistedState(
                 currentUser = s.currentUser,
                 activeChatId = s.activeChatId,
@@ -157,36 +166,112 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun registerUser(rawName: String, rawUsername: String, avatar: String, badge: String) {
-        val name = rawName.trim().ifEmpty { "Player_${Random.nextInt(100, 1000)}" }
-        val sanitizedUsername = rawUsername.trim().replace(Regex("[^a-zA-Z0-9_]"), "")
-        val username = sanitizedUsername.ifEmpty { "player_${Random.nextInt(1000, 10000)}" }
-        val user = UygramUser(
-            name = name,
-            username = username,
-            avatar = avatar.ifBlank { UygramConstants.AVATARS.first() },
-            badge = badge.ifBlank { UygramConstants.BADGES.first() },
-            premium = true,
-            stars = 5000,
-            gifts = listOf(
-                GiftItem(
-                    id = "bear_init",
-                    emoji = "🧸",
-                    name = "Плюшевый Мишка",
-                    from = "Сервер",
-                )
-            ),
+    fun registerWithEmail(
+        email: String,
+        password: String,
+        name: String,
+        username: String,
+        avatar: String,
+        badge: String,
+    ) = runAuthRequest {
+        accountRepository.registerWithEmail(email, password, name, username, avatar, badge)
+    }
+
+    fun signInWithEmail(email: String, password: String) = runAuthRequest {
+        openAccount(accountRepository.signInWithEmail(email, password))
+    }
+
+    fun signInWithGoogle(
+        idToken: String,
+        name: String,
+        username: String,
+        avatar: String,
+        badge: String,
+    ) = runAuthRequest {
+        openAccount(accountRepository.signInWithGoogle(idToken, name, username, avatar, badge))
+    }
+
+    fun completeEmailProfile(name: String, username: String, avatar: String, badge: String) = runAuthRequest {
+        openAccount(accountRepository.completeEmailProfile(name, username, avatar, badge))
+    }
+
+    fun sendPasswordReset(email: String) = runAuthRequest {
+        accountRepository.sendPasswordReset(email)
+        _uiState.update { it.copy(authBusy = false, authMessage = "Ссылка для сброса пароля отправлена на почту.") }
+    }
+
+    fun setAuthMessage(message: String) {
+        _uiState.update { it.copy(authMessage = message) }
+    }
+
+    private fun runAuthRequest(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authBusy = true, authMessage = null) }
+            try {
+                action()
+            } catch (e: EmailVerificationRequiredException) {
+                _uiState.update { it.copy(authBusy = false, authMessage = e.message) }
+            } catch (e: com.example.data.ProfileSetupRequiredException) {
+                _uiState.update {
+                    it.copy(authBusy = false, authNeedsProfileSetup = true, authMessage = e.message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Firebase account operation failed", e)
+                _uiState.update { it.copy(authBusy = false, authMessage = authErrorMessage(e)) }
+            }
+        }
+    }
+
+    private suspend fun openAccount(profile: FirebaseAccountProfile) {
+        val persisted = storage.load(profile.uid)
+        val user = (persisted?.currentUser ?: UygramUser(
+            name = profile.name,
+            username = profile.username,
+            avatar = profile.avatar,
+            badge = profile.badge,
+            premium = false,
+            stars = 0,
+        )).copy(
+            name = profile.name,
+            username = profile.username,
+            avatar = profile.avatar,
+            badge = profile.badge,
+            premium = false,
         )
-        val (seededChats, seededMessages) = ensureSeedData(emptyMap(), emptyMap())
+        val (seededChats, seededMessages) = ensureSeedData(
+            persisted?.chats.orEmpty(),
+            persisted?.messages.orEmpty(),
+        )
         _uiState.value = UygramUiState(
             currentUser = user,
-            activeChatId = "ai_nova",
+            authUid = profile.uid,
+            authLoading = false,
+            authBusy = false,
+            authNeedsProfileSetup = false,
+            activeChatId = persisted?.activeChatId?.takeIf(seededChats::containsKey) ?: "ai_nova",
             chats = seededChats,
             messages = seededMessages,
-            settings = UygramSettings(),
+            settings = persisted?.settings ?: UygramSettings(),
         )
         persistCurrentState()
-        showToast("✨", "Добро пожаловать, $name! +5 000 ⭐")
+    }
+
+    fun signOut() {
+        accountRepository.signOut()
+        _uiState.value = UygramUiState(authLoading = false)
+    }
+
+    private fun authErrorMessage(error: Exception): String = when (error) {
+        is com.google.firebase.firestore.FirebaseFirestoreException -> {
+            if (error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                "Доступ к базе Firebase запрещён. Проверьте, что правила Firestore опубликованы."
+            } else {
+                error.localizedMessage ?: "Не удалось связаться с Firebase."
+            }
+        }
+        else -> firebaseAuthErrorMessage(error)
     }
 
     fun switchTab(tab: SidebarTab) {
@@ -289,7 +374,10 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         val user = state.currentUser ?: return
         val chatId = state.activeChatId
         val chat = state.chats[chatId]
-        val newBalanceBase = if (user.stars < giftTemplate.price) user.stars + 5000 else user.stars
+        if (user.stars < giftTemplate.price) {
+            showToast("⭐", "Недостаточно звёзд для этого подарка.")
+            return
+        }
         val giftObj = GiftItem(
             id = "${giftTemplate.id}_${System.currentTimeMillis()}",
             emoji = giftTemplate.emoji,
@@ -299,7 +387,7 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
             comment = "Отправлено в чате",
         )
         val updatedUser = user.copy(
-            stars = newBalanceBase - giftTemplate.price,
+            stars = user.stars - giftTemplate.price,
             gifts = listOf(giftObj) + user.gifts,
         )
         val msg = UygramMessage(
@@ -316,15 +404,6 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         }
         persistCurrentState()
         showToast("🎁", "Отправлен ${giftTemplate.name}")
-    }
-
-    fun addFreeStars() {
-        _uiState.update { current ->
-            val user = current.currentUser ?: return@update current
-            current.copy(currentUser = user.copy(stars = user.stars + 5000))
-        }
-        persistCurrentState()
-        showToast("⭐", "+5 000 звёзд начислено")
     }
 
     fun toggleReaction(messageId: String, emoji: String) {
@@ -381,8 +460,17 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetSandbox() {
-        storage.clear()
-        _uiState.value = UygramUiState()
+        val state = _uiState.value
+        val uid = state.authUid ?: return
+        storage.clear(uid)
+        val (seededChats, seededMessages) = ensureSeedData(emptyMap(), emptyMap())
+        _uiState.value = state.copy(
+            activeChatId = "ai_nova",
+            chats = seededChats,
+            messages = seededMessages,
+            settings = UygramSettings(),
+        )
+        persistCurrentState()
     }
 
     fun sendSticker(emoji: String) {
