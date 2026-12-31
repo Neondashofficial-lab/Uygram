@@ -583,61 +583,62 @@ private fun MessageBubbleRow(
                         }
                     }
 
-                    @Composable
-                    private fun MediaAttachmentPreview(path: String, mimeType: String) {
-                        val bitmap by produceState<Bitmap?>(initialValue = null, path, mimeType) {
-                            value = withContext(Dispatchers.IO) { decodeMediaPreview(path, mimeType) }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 96.dp, max = 220.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(TgPanel),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            bitmap?.let {
-                                Image(
-                                    bitmap = it.asImageBitmap(),
-                                    contentDescription = if (mimeType.startsWith("video/")) "Видео" else "Фото",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } ?: Text(
-                                text = if (mimeType.startsWith("video/")) "🎥 Видео" else "📷 Фото",
-                                color = TgMuted,
-                                fontSize = 14.sp,
-                            )
-
-                            if (mimeType.startsWith("video/")) {
-                                Text(
-                                    text = "▶",
-                                    color = Color.White,
-                                    fontSize = 24.sp,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    private fun decodeMediaPreview(path: String, mimeType: String): Bitmap? {
-                        if (!mimeType.startsWith("video/")) return BitmapFactory.decodeFile(path)
-
-                        val retriever = MediaMetadataRetriever()
-                        return try {
-                            retriever.setDataSource(path)
-                            retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        } finally {
-                            retriever.release()
-                        }
-                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MediaAttachmentPreview(path: String, mimeType: String) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, path, mimeType) {
+        value = withContext(Dispatchers.IO) { decodeMediaPreview(path, mimeType) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 96.dp, max = 220.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(TgPanel),
+        contentAlignment = Alignment.Center,
+    ) {
+        bitmap?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = if (mimeType.startsWith("video/")) "Видео" else "Фото",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } ?: Text(
+            text = if (mimeType.startsWith("video/")) "🎥 Видео" else "📷 Фото",
+            color = TgMuted,
+            fontSize = 14.sp,
+        )
+
+        if (mimeType.startsWith("video/")) {
+            Text(
+                text = "▶",
+                color = Color.White,
+                fontSize = 24.sp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+private fun decodeMediaPreview(path: String, mimeType: String): Bitmap? {
+    if (!mimeType.startsWith("video/")) return BitmapFactory.decodeFile(path)
+
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(path)
+        retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+    } finally {
+        retriever.release()
     }
 }
