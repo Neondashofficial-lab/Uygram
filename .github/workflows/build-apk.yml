@@ -31,6 +31,17 @@ jobs:
           fi
           "$sdkmanager" "platforms;android-36"
 
+      - name: Configure Firebase for Android
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Add the GOOGLE_SERVICES_JSON Actions secret with the Android app's google-services.json contents."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          python3 -m json.tool app/google-services.json > /dev/null
+
       - name: Create debug signing key
         run: |
           keytool -genkeypair -v \
