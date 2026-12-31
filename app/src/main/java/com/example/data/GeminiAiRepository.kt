@@ -46,9 +46,21 @@ data class AiStreamResult(
     val modelName: String,
 )
 
-internal fun buildLatestUserPrompt(latestUserMessage: String, giftReceived: GiftItem?): String =
+internal fun buildLatestUserPrompt(
+    latestUserMessage: String,
+    giftReceived: GiftItem?,
+    hasAttachment: Boolean = false,
+): String =
     buildString {
-        append(latestUserMessage.ifBlank { "Посмотри на вложение и отреагируй естественно." })
+        append(
+            latestUserMessage.ifBlank {
+                when {
+                    hasAttachment -> "Посмотри на вложение и отреагируй естественно."
+                    giftReceived != null -> "Пользователь отправил тебе подарок."
+                    else -> "Пользователь написал тебе."
+                }
+            }
+        )
         giftReceived?.let {
             append("\n\nПользователь только что отправил тебе подарок: ")
             append("${it.emoji} ${it.name}. Отреагируй на этот подарок лично и естественно.")
@@ -61,7 +73,7 @@ internal fun buildLatestUserContent(
     giftReceived: GiftItem?,
     mediaAttachment: AiMediaAttachment?,
 ): Content = content("user") {
-    text(buildLatestUserPrompt(latestUserMessage, giftReceived))
+    text(buildLatestUserPrompt(latestUserMessage, giftReceived, mediaAttachment != null))
     mediaAttachment?.let { inlineData(it.bytes, it.mimeType) }
 }
 

@@ -20,6 +20,13 @@ class GeminiAiRepositoryTest {
         assertTrue(prompt.contains("Пользователь только что отправил тебе подарок"))
         assertTrue(prompt.contains("🎁 Сюрприз"))
         assertTrue(prompt.contains("Для тебя"))
+        assertTrue(!prompt.contains("Посмотри на вложение"))
+    }
+
+    @Test
+    fun `blank media prompt asks Gemini to inspect the attachment`() {
+        val prompt = buildLatestUserPrompt("", null, hasAttachment = true)
+
         assertTrue(prompt.contains("Посмотри на вложение"))
     }
 
