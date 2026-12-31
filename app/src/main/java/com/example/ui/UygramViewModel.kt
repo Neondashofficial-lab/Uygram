@@ -1,11 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatFolder
 import com.example.data.CreateEntityType
+import com.example.data.AiMediaAttachment
 import com.example.data.GeminiAiRepository
 import com.example.data.GiftItem
 import com.example.data.SidebarTab
@@ -18,6 +20,7 @@ import com.example.data.UygramSettings
 import com.example.data.UygramStorage
 import com.example.data.UygramUser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -316,6 +320,9 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         }
         persistCurrentState()
         showToast("🎁", "Отправлен ${giftTemplate.name}")
+        if (chatId != "saved") {
+            scheduleAiResponse(chatId, msg, giftReceived = giftObj)
+        }
     }
 
     fun addFreeStars() {
@@ -351,7 +358,9 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         val last = state.messages[chatId]?.lastOrNull() ?: return
         val chat = state.chats[chatId] ?: return
         val pinnedText = last.text.ifBlank {
-            last.gift?.let { "🎁 ${it.name}" }.orEmpty()
+            last.gift?.let { "🎁 ${it.name}" }
+                ?: last.mediaMimeType?.let { if (it.startsWith("video/")) "🎥 Видео" else "📷 Фото" }
+                .orEmpty()
         }
         if (pinnedText.isBlank()) return
         _uiState.update { current ->
@@ -398,7 +407,11 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         if (text.isEmpty() || !state.chats.containsKey(chatId)) return
 
         val replyText = state.replyTo?.let { r ->
-            r.text.ifBlank { r.gift?.name.orEmpty() }
+            r.text.ifBlank {
+                r.gift?.name
+                    ?: r.mediaMimeType?.let { if (it.startsWith("video/")) "Видео" else "Фото" }
+                    .orEmpty()
+            }
         }.orEmpty()
 
         val msg = UygramMessage(
@@ -420,6 +433,55 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun sendMedia(rawText: String, uri: Uri) {
+        val state = _uiState.value
+        val chatId = state.activeChatId
+        val user = state.currentUser ?: return
+        if (!state.chats.containsKey(chatId)) return
+        val replyText = state.replyTo?.let { r ->
+            r.text.ifBlank {
+                r.gift?.name
+                    ?: r.mediaMimeType?.let { if (it.startsWith("video/")) "Видео" else "Фото" }
+                    .orEmpty()
+            }
+        }.orEmpty()
+
+        viewModelScope.launch {
+            try {
+                val storedMedia = withContext(Dispatchers.IO) { storage.importMedia(uri) }
+                val currentState = _uiState.value
+                val currentUser = currentState.currentUser
+                if (currentUser == null || !currentState.chats.containsKey(chatId)) {
+                    storage.deleteMedia(storedMedia.path)
+                    return@launch
+                }
+                val message = UygramMessage(
+                    id = "media_${System.currentTimeMillis()}",
+                    senderId = "me",
+                    senderName = currentUser.name,
+                    text = rawText.trim(),
+                    replyText = replyText,
+                    time = nowTimeString(),
+                    isOut = true,
+                    mediaPath = storedMedia.path,
+                    mediaMimeType = storedMedia.mimeType,
+                )
+                appendMessage(chatId, message) { current ->
+                    current.copy(replyTo = null, showStickersBar = false)
+                }
+                persistCurrentState()
+                if (chatId != "saved") {
+                    scheduleAiResponse(chatId, message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to send media in chat $chatId", e)
+                showToast("⚠️", e.localizedMessage ?: "Не удалось прикрепить файл.")
+            }
+        }
+    }
+
     private fun appendMessage(
         chatId: String,
         message: UygramMessage,
@@ -431,6 +493,8 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
             val updatedChats = if (chat != null) {
                 val preview = when {
                     message.gift != null -> "🎁 ${message.gift.name}"
+                    message.mediaMimeType?.startsWith("video/") == true -> "🎥 Видео"
+                    message.mediaMimeType?.startsWith("image/") == true -> "📷 Фото"
                     else -> message.text
                 }
                 current.chats + (chatId to chat.copy(lastMessage = preview, lastTime = message.time))
@@ -453,7 +517,12 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
             val last = updatedList.lastOrNull()
             val chat = current.chats[chatId]
             val updatedChats = if (chat != null && last != null && last.id == messageId && !last.isError) {
-                val preview = if (last.gift != null) "🎁 ${last.gift.name}" else last.text
+                val preview = when {
+                    last.gift != null -> "🎁 ${last.gift.name}"
+                    last.mediaMimeType?.startsWith("video/") == true -> "🎥 Видео"
+                    last.mediaMimeType?.startsWith("image/") == true -> "📷 Фото"
+                    else -> last.text
+                }
                 current.chats + (chatId to chat.copy(lastMessage = preview, lastTime = last.time))
             } else {
                 current.chats
@@ -465,7 +534,11 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun scheduleAiResponse(chatId: String, userMsg: UygramMessage) {
+    private fun scheduleAiResponse(
+        chatId: String,
+        userMsg: UygramMessage,
+        giftReceived: GiftItem? = null,
+    ) {
         val snapshot = _uiState.value
         val chat = snapshot.chats[chatId] ?: return
 
@@ -493,7 +566,9 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val lower = userMsg.text.lowercase(Locale.getDefault())
-            val wantsGift = _uiState.value.settings.autoGifts && (
+            val wantsGift = giftReceived == null &&
+                userMsg.mediaPath == null &&
+                _uiState.value.settings.autoGifts && (
                 lower.contains("подар") ||
                     lower.contains("мишк") ||
                     lower.contains("скинь") ||
@@ -520,16 +595,26 @@ class UygramViewModel(application: Application) : AndroidViewModel(application) 
             val historyBeforeLatest = _uiState.value.messages[chatId]
                 .orEmpty()
                 .dropLastWhile { it.id == userMsg.id }
-
             val placeholderId = "ai_${System.currentTimeMillis()}"
             var placeholderAdded = false
 
             try {
+                val mediaAttachment = userMsg.mediaPath?.let { path ->
+                    withContext(Dispatchers.IO) {
+                        AiMediaAttachment(
+                            mimeType = userMsg.mediaMimeType
+                                ?: throw IllegalStateException("Не удалось определить формат вложения."),
+                            bytes = storage.readMedia(path),
+                        )
+                    }
+                }
                 val result = aiRepository.streamReply(
                     chat = chat,
                     recentHistory = historyBeforeLatest,
                     latestUserMessage = userMsg.text,
                     giftSent = giftObj,
+                    giftReceived = giftReceived,
+                    mediaAttachment = mediaAttachment,
                 ) { partialText, _ ->
                     if (!placeholderAdded) {
                         placeholderAdded = true
