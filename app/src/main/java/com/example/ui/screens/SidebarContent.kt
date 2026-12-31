@@ -22,8 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -77,10 +75,10 @@ fun SidebarContent(
     onOpenChat: (String, Boolean) -> Unit,
     onOpenCreateModal: () -> Unit,
     onOpenGiftsModal: () -> Unit,
-    onAddFreeStars: () -> Unit,
     onReactionChanceChange: (Int) -> Unit,
     onToggleAutoGifts: (Boolean) -> Unit,
     onResetSandbox: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -121,7 +119,7 @@ fun SidebarContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${formatStars(uiState.currentUser?.stars ?: 0)} ⭐ • PRO",
+                        text = "${formatStars(uiState.currentUser?.stars ?: 0)} ⭐ • ${if (uiState.currentUser?.premium == true) "Premium" else "Бесплатный"}",
                         color = TgAmber,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -215,13 +213,13 @@ fun SidebarContent(
             )
             SidebarTab.PROFILE -> ProfileTabContent(
                 uiState = uiState,
-                onAddFreeStars = onAddFreeStars,
             )
             SidebarTab.SETTINGS -> SettingsTabContent(
                 uiState = uiState,
                 onReactionChanceChange = onReactionChanceChange,
                 onToggleAutoGifts = onToggleAutoGifts,
                 onResetSandbox = onResetSandbox,
+                onSignOut = onSignOut,
             )
         }
     }
@@ -443,7 +441,6 @@ private fun ContactsTabContent(
 @Composable
 private fun ProfileTabContent(
     uiState: UygramUiState,
-    onAddFreeStars: () -> Unit,
 ) {
     val user = uiState.currentUser ?: return
     Column(
@@ -490,7 +487,7 @@ private fun ProfileTabContent(
                     PremiumBadgeText(badge = user.badge, fontSize = 14.sp)
                 }
                 Text(
-                    text = "@${user.username} • PRO активно",
+                    text = "@${user.username} • ${if (user.premium) "Premium" else "Бесплатный аккаунт"}",
                     color = TgMuted,
                     fontSize = 12.sp,
                     fontFamily = InterFontFamily,
@@ -504,26 +501,6 @@ private fun ProfileTabContent(
                     fontFamily = InterFontFamily,
                 )
             }
-        }
-
-        Button(
-            onClick = onAddFreeStars,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = TgAmber,
-                contentColor = TgDarkText,
-            ),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("profile_add_stars_button"),
-        ) {
-            Text(
-                text = "+5 000 ⭐ бесплатно",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = InterFontFamily,
-            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -570,6 +547,7 @@ private fun SettingsTabContent(
     onReactionChanceChange: (Int) -> Unit,
     onToggleAutoGifts: (Boolean) -> Unit,
     onResetSandbox: () -> Unit,
+    onSignOut: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -707,6 +685,26 @@ private fun SettingsTabContent(
                 fontWeight = FontWeight.Bold,
                 fontFamily = InterFontFamily,
                 textAlign = TextAlign.Center,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .height(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(TgHover)
+                .clickable(onClick = onSignOut)
+                .testTag("settings_sign_out_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Выйти из аккаунта",
+                color = TgText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = InterFontFamily,
             )
         }
     }

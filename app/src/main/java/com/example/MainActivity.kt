@@ -68,7 +68,16 @@ fun UygramApp(viewModel: UygramViewModel = viewModel()) {
     ) {
         if (!uiState.isRegistered) {
             AuthScreen(
-                onRegister = viewModel::registerUser,
+                loading = uiState.authLoading,
+                busy = uiState.authBusy,
+                profileSetupRequired = uiState.authNeedsProfileSetup,
+                message = uiState.authMessage,
+                onRegister = viewModel::registerWithEmail,
+                onSignIn = viewModel::signInWithEmail,
+                onGoogleSignIn = viewModel::signInWithGoogle,
+                onCompleteProfile = viewModel::completeEmailProfile,
+                onPasswordReset = viewModel::sendPasswordReset,
+                onMessage = viewModel::setAuthMessage,
             )
         } else {
             BoxWithConstraints(
@@ -91,10 +100,10 @@ fun UygramApp(viewModel: UygramViewModel = viewModel()) {
                             onOpenChat = viewModel::openChat,
                             onOpenCreateModal = { viewModel.setShowCreateModal(true) },
                             onOpenGiftsModal = { viewModel.setShowGiftsModal(true) },
-                            onAddFreeStars = viewModel::addFreeStars,
                             onReactionChanceChange = viewModel::updateReactionChance,
                             onToggleAutoGifts = viewModel::toggleAutoGifts,
                             onResetSandbox = viewModel::resetSandbox,
+                            onSignOut = viewModel::signOut,
                             modifier = Modifier
                                 .width(370.dp)
                                 .fillMaxHeight(),
@@ -142,10 +151,10 @@ fun UygramApp(viewModel: UygramViewModel = viewModel()) {
                             onOpenChat = viewModel::openChat,
                             onOpenCreateModal = { viewModel.setShowCreateModal(true) },
                             onOpenGiftsModal = { viewModel.setShowGiftsModal(true) },
-                            onAddFreeStars = viewModel::addFreeStars,
                             onReactionChanceChange = viewModel::updateReactionChance,
                             onToggleAutoGifts = viewModel::toggleAutoGifts,
                             onResetSandbox = viewModel::resetSandbox,
+                            onSignOut = viewModel::signOut,
                         )
                     }
                 }
